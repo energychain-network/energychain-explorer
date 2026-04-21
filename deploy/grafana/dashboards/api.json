@@ -1,0 +1,44 @@
+{
+  "title": "Explorer · API",
+  "uid": "explorer-api",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["explorer", "api"],
+  "time": {"from": "now-6h", "to": "now"},
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Requests per second by route",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [{"expr": "sum by (route) (rate(api_http_requests_total[1m]))", "legendFormat": "{{route}}"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "5xx error rate by route",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [{"expr": "sum by (route) (rate(api_http_requests_total{code=~\"5..\"}[5m]))", "legendFormat": "{{route}}"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "p95 latency by route",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (le, route) (rate(api_http_request_duration_seconds_bucket[5m])))", "legendFormat": "{{route}}"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Cache hit ratio",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [{"expr": "sum(rate(api_cache_hits_total[5m])) / clamp_min(sum(rate(api_cache_lookups_total[5m])), 1)"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "WebSocket fanout / dropped",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+      "targets": [
+        {"expr": "rate(ws_messages_total[1m])", "legendFormat": "delivered"},
+        {"expr": "rate(ws_dropped_total[1m])", "legendFormat": "dropped"}
+      ]
+    }
+  ]
+}

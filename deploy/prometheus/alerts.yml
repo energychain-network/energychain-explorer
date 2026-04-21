@@ -1,0 +1,116 @@
+groups:
+  - name: explorer-core
+    rules:
+      - alert: IndexerStalled
+        expr: increase(indexer_last_height[5m]) < 1
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Indexer stopped advancing"
+          description: "indexer_last_height has not increased for 3 minutes; check chain RPC and indexer logs."
+
+      - alert: IndexerLagHigh
+        expr: (cosmos_chain_tip_height - indexer_last_height) > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Indexer lagging by {{ $value }} blocks"
+          description: "Persistent lag > 50 blocks; check ingest tick latency / DB I/O."
+
+      - alert: APIHighErrorRate
+        expr: sum(rate(api_http_requests_total{code=~"5.."}[5m])) by (route) > 0.5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "5xx rate high for {{ $labels.route }}"
+          description: "API route returning 5xx responses at >0.5 req/s — investigate logs."
+
+      - alert: APILatencyP99High
+        expr: histogram_quantile(0.99, sum by (le, route) (rate(api_http_request_duration_seconds_bucket[5m]))) > 1.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "API p99 latency high on {{ $labels.route }}"
+          description: "p99 > 1.5s for 10m; warm caches or scale read replicas."
+
+      - alert: PostgresConnectionsHigh
+        expr: pg_stat_activity_count > 150
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Postgres connections high"
+          description: "More than 150 active connections; consider pgbouncer or reducing pool size."
+
+      - alert: WSDroppedFrames
+        expr: rate(ws_dropped_total[5m]) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WebSocket dropping frames"
+          description: "Slow consumers — check client backpressure and hub fanout."
+
+      # ---- Chain integrity --------------------------------------------------
+
+      - alert: ReorgDepthDeep
+        # If we ever see a reorg unwind > 6 blocks, page humans — that's well
+        # beyond the typical 1–2 block fork the indexer tolerates silently.
+        expr: max_over_time(indexer_reorg_depth[10m]) > 6
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Deep reorg detected ({{ $value }} blocks)"
+          description: "Indexer unwound more than 6 blocks. Investigate validator double-signs or RPC inconsistency."
+
+      - alert: ReorgRateHigh
+        # More than one reorg in 10 minutes is unhealthy — points at a bad RPC peer.
+        expr: increase(indexer_reorgs_total[10m]) > 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reorg rate elevated"
+          description: "Indexer recorded > 1 reorg in 10 minutes — check upstream RPC health."
+
+      # ---- Validator availability ------------------------------------------
+
+      - alert: ValidatorOffline
+        # A bonded validator that has missed > 5% of the last 1000 blocks is
+        # almost certainly offline (or jailed). 5% > the slashing threshold of
+        # most chains, so paging makes sense.
+        expr: validator_uptime_ratio{status="BOND_STATUS_BONDED"} < 0.95
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Validator {{ $labels.moniker }} appears offline"
+          description: "Uptime over the last 1000 blocks dropped to {{ $value | humanizePercentage }}; check pod / node."
+
+      - alert: ValidatorJailed
+        # The indexer publishes a 0/1 gauge for jailed status; alert as soon
+        # as any non-zero is observed.
+        expr: validator_jailed > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Validator {{ $labels.moniker }} is jailed"
+          description: "Operator address {{ $labels.operator }} entered jail at height {{ $labels.height }}."
+
+      # ---- Tick latency -----------------------------------------------------
+
+      - alert: IndexerTickSlow
+        # If a single ingest tick is taking > 4s p99 we won't keep up at peak.
+        expr: histogram_quantile(0.99, sum by (le) (rate(indexer_tick_duration_seconds_bucket[5m]))) > 4
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Indexer tick p99 above 4s"
+          description: "Ingest is slowing down — check Postgres CPU and pool wait time."

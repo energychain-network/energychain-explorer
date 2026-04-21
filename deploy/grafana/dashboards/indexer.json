@@ -1,0 +1,50 @@
+{
+  "title": "Explorer · Indexer",
+  "uid": "explorer-indexer",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["explorer", "indexer"],
+  "time": {"from": "now-6h", "to": "now"},
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Last height",
+      "gridPos": {"h": 4, "w": 8, "x": 0, "y": 0},
+      "targets": [{"expr": "indexer_last_height"}]
+    },
+    {
+      "type": "stat",
+      "title": "Reorgs (24h)",
+      "gridPos": {"h": 4, "w": 8, "x": 8, "y": 0},
+      "targets": [{"expr": "increase(indexer_reorgs_total[24h])"}]
+    },
+    {
+      "type": "stat",
+      "title": "Validators tracked",
+      "gridPos": {"h": 4, "w": 8, "x": 16, "y": 0},
+      "targets": [{"expr": "indexer_validators_total"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Tick latency (ms)",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (le) (rate(indexer_tick_duration_seconds_bucket[5m]))) * 1000", "legendFormat": "p95"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Cosmos / EVM txs ingested per minute",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "targets": [
+        {"expr": "increase(indexer_cosmos_txs_total[1m])", "legendFormat": "cosmos"},
+        {"expr": "increase(indexer_evm_txs_total[1m])", "legendFormat": "evm"}
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Postgres write tx duration",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 12},
+      "targets": [{"expr": "rate(pg_stat_database_xact_commit{datname=\"energychain_explorer\"}[1m])"}]
+    }
+  ]
+}

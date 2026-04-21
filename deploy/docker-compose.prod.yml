@@ -1,0 +1,93 @@
+# Production overlay. Apply alongside the base compose file:
+#
+#   docker compose -f docker-compose.yml \
+#                  -f docker-compose.prod.yml \
+#                  -f docker-compose.monitoring.yml up -d
+#
+# Highlights vs. dev:
+#   - 2x indexer is forbidden by the advisory-lock check baked into the
+#     indexer's startup; only one will hold the lock and the other exits.
+#   - api scales to N replicas behind nginx; web is read-only and stateless.
+#   - Postgres runs with logical replication enabled so you can attach a
+#     read-only standby; backups are taken via the bundled cron.
+services:
+  postgres:
+    environment:
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=4GB"
+      - "-c"
+      - "work_mem=128MB"
+      - "-c"
+      - "maintenance_work_mem=1GB"
+      - "-c"
+      - "max_wal_size=8GB"
+      - "-c"
+      - "effective_cache_size=12GB"
+      - "-c"
+      - "max_connections=300"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_replication_slots=8"
+      - "-c"
+      - "shared_preload_libraries=pg_stat_statements,timescaledb"
+
+  indexer:
+    deploy:
+      replicas: 1                     # advisory lock will reject 2
+      restart_policy:
+        condition: on-failure
+    environment:
+      INDEXER_BATCH_SIZE: "20"
+      INDEXER_TRACE_ENABLED: "true"
+      INDEXER_REORG_DEPTH: "100"
+
+  api:
+    deploy:
+      replicas: 3
+    environment:
+      API_RATE_LIMIT_RPS: "20"
+      API_RATE_LIMIT_AUTH_RPS: "200"
+      API_CACHE_TTL_SECONDS: "2"
+
+  web:
+    deploy:
+      replicas: 2
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: explorer-nginx
+    depends_on:
+      - api
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    restart: unless-stopped
+
+  pgbackup:
+    image: postgres:16-alpine
+    container_name: explorer-pgbackup
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-explorer}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-explorer}
+      PGDATABASE: ${POSTGRES_DB:-energychain_explorer}
+    volumes:
+      - ./backup/run.sh:/usr/local/bin/run-backup:ro
+      - explorer-backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["while true; do /usr/local/bin/run-backup; sleep 3600; done"]
+    restart: unless-stopped
+
+volumes:
+  explorer-backups:

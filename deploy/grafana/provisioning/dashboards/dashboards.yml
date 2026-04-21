@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: 'explorer'
+    type: file
+    folder: 'Explorer'
+    options:
+      path: /var/lib/grafana/dashboards

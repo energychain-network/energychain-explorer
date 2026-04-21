@@ -1,0 +1,212 @@
+openapi: 3.1.0
+info:
+  title: EnergyChain Explorer API
+  version: 1.0.0
+  summary: Native REST + WebSocket interface to the EnergyChain block explorer.
+  description: |
+    All responses are wrapped as `{"data": ..., "meta": {...}}`. Errors return
+    `{"error": "<message>"}` with the matching HTTP status. Hot list/detail
+    endpoints are CDN-friendly via `Cache-Control: public, max-age=2,
+    stale-while-revalidate=10`.
+
+servers:
+  - url: https://explorer.example/api/v1
+    description: Production
+  - url: http://localhost:8080/api/v1
+    description: Local dev
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        data: {}
+        meta:
+          type: object
+          additionalProperties: true
+    Block:
+      type: object
+      properties:
+        height: {type: integer, format: int64}
+        hash: {type: string, description: 0x-prefixed 32-byte hex}
+        time: {type: integer, format: int64, description: unix seconds}
+        proposer: {type: string}
+        num_txs: {type: integer}
+        gas_used: {type: integer}
+        size: {type: integer}
+    CosmosTx:
+      type: object
+      properties:
+        hash: {type: string}
+        height: {type: integer, format: int64}
+        code: {type: integer}
+        gas_used: {type: integer}
+        signers: {type: array, items: {type: string}}
+        msg_types: {type: array, items: {type: string}}
+        time: {type: integer, format: int64}
+    EVMTx:
+      type: object
+      properties:
+        hash: {type: string}
+        height: {type: integer, format: int64}
+        from: {type: string}
+        to: {type: string, nullable: true}
+        value: {type: string}
+        gas_used: {type: integer}
+        status: {type: integer}
+        time: {type: integer, format: int64}
+    Validator:
+      type: object
+      properties:
+        operator_addr: {type: string}
+        cons_addr: {type: string}
+        moniker: {type: string}
+        status: {type: string}
+        jailed: {type: boolean}
+        voting_power: {type: string}
+        commission_rate: {type: number}
+        uptime_percent: {type: number}
+
+paths:
+  /overview:
+    get:
+      summary: 24h overview + chain tip
+      responses: {"200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Envelope"}}}}}
+  /chain:
+    get:
+      summary: Static chain identifiers (chain_id, prefix, decimals, evm_chain_id)
+      responses: {"200": {description: ok}}
+
+  /blocks:
+    get:
+      summary: Latest blocks
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, default: 25, maximum: 100}}
+      responses: {"200": {description: ok}}
+  /blocks/{height}:
+    get:
+      summary: Single block
+      parameters:
+        - {name: height, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: ok}
+        "404": {description: not found}
+
+  /txs/cosmos:
+    get:
+      summary: Latest cosmos transactions
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, default: 25, maximum: 100}}
+      responses: {"200": {description: ok}}
+  /txs/evm:
+    get:
+      summary: Latest EVM transactions
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, default: 25, maximum: 100}}
+      responses: {"200": {description: ok}}
+  /txs/{hash}:
+    get:
+      summary: Transaction by hash (auto-detects cosmos vs EVM by length)
+      parameters:
+        - {name: hash, in: path, required: true, schema: {type: string}}
+      responses: {"200": {description: ok}, "404": {description: not found}}
+
+  /address/{addr}:
+    get:
+      summary: Address overview (balances, holdings, contract verification)
+      parameters:
+        - {name: addr, in: path, required: true, schema: {type: string}}
+      responses: {"200": {description: ok}}
+  /address/{addr}/cosmos-txs:
+    get: {summary: Cursor-paged cosmos txs touching an address, responses: {"200": {description: ok}}}
+  /address/{addr}/evm-txs:
+    get: {summary: Cursor-paged EVM txs touching an address, responses: {"200": {description: ok}}}
+  /address/{addr}/token-transfers:
+    get: {summary: Cursor-paged token transfers for an address, responses: {"200": {description: ok}}}
+
+  /validators:
+    get: {summary: All validators, responses: {"200": {description: ok}}}
+  /validators/{operator}:
+    get:
+      summary: Validator detail + uptime
+      parameters: [{name: operator, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok}, "404": {description: not found}}
+
+  /governance/proposals:
+    get: {summary: Governance proposals, responses: {"200": {description: ok}}}
+  /governance/proposals/{id}:
+    get:
+      summary: Proposal detail + tally + votes
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses: {"200": {description: ok}, "404": {description: not found}}
+
+  /staking/delegations/{delegator}:
+    get:
+      summary: All delegations a delegator holds
+      parameters: [{name: delegator, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok}}
+  /staking/validator/{operator}/delegations:
+    get:
+      summary: Delegators for a given validator
+      parameters: [{name: operator, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok}}
+
+  /ibc/transfers:
+    get: {summary: Recent IBC transfers, responses: {"200": {description: ok}}}
+  /ibc/channels:
+    get: {summary: All IBC channels, responses: {"200": {description: ok}}}
+
+  /tokens:
+    get:
+      summary: Tokens (ERC-20/721/1155) tracked by the indexer
+      parameters: [{name: limit, in: query, schema: {type: integer, default: 50}}]
+      responses: {"200": {description: ok}}
+  /tokens/{contract}:
+    get: {summary: Token detail, parameters: [{name: contract, in: path, required: true, schema: {type: string}}], responses: {"200": {description: ok}}}
+  /tokens/{contract}/holders:
+    get: {summary: Token holders (top 200 by balance), parameters: [{name: contract, in: path, required: true, schema: {type: string}}], responses: {"200": {description: ok}}}
+  /tokens/{contract}/transfers:
+    get: {summary: Recent token transfers, parameters: [{name: contract, in: path, required: true, schema: {type: string}}], responses: {"200": {description: ok}}}
+
+  /verify:
+    post:
+      summary: Submit a contract verification job
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address, source, compiler_version]
+              properties:
+                address: {type: string}
+                contract_name: {type: string}
+                file: {type: string}
+                source: {type: string, description: solc standard-json input or single .sol body}
+                compiler_version: {type: string}
+                optimizer_enabled: {type: boolean}
+                optimizer_runs: {type: integer}
+      responses: {"200": {description: queued}}
+  /verify/{address}:
+    get: {summary: Verification status, parameters: [{name: address, in: path, required: true, schema: {type: string}}], responses: {"200": {description: ok}}}
+
+  /search:
+    get:
+      summary: Type-aware search (block / tx / address / validator)
+      parameters: [{name: q, in: query, required: true, schema: {type: string}}]
+      responses: {"200": {description: ok}}
+
+  /energy/records:    {get: {summary: Energy module — measurement records, responses: {"200": {description: ok}}}}
+  /energy/batches:    {get: {summary: Energy module — measurement batches, responses: {"200": {description: ok}}}}
+  /oracle/feeds:      {get: {summary: Oracle module — latest feeds, responses: {"200": {description: ok}}}}
+  /identity:          {get: {summary: Identity module — registrations, responses: {"200": {description: ok}}}}
+  /audit:             {get: {summary: Audit module — events, responses: {"200": {description: ok}}}}
+
+security:
+  - {}              # most endpoints are anonymous
+  - apiKey: []      # API key unlocks the higher rate-limit tier
