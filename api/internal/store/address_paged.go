@@ -118,10 +118,13 @@ func (s *Store) AddressEVMTxs(ctx context.Context, addrHex []byte, cursor string
 	}
 	args := []any{addrHex}
 	q := `
-		SELECT hash, height, tx_index, block_time, from_addr, to_addr,
-		       COALESCE(value::text,'0'), status, gas_used
-		  FROM evm_txs
-		 WHERE (from_addr = $1 OR to_addr = $1 OR contract_addr = $1)`
+		SELECT t.hash, t.height, t.tx_index, t.block_time, t.from_addr, t.to_addr,
+		       COALESCE(t.value::text,'0'), t.status, t.gas_used,
+		       t.method_id, t.contract_addr,
+		       (SELECT signature FROM evm_method_signatures s
+		         WHERE s.selector = t.method_id LIMIT 1) AS method_sig
+		  FROM evm_txs t
+		 WHERE (t.from_addr = $1 OR t.to_addr = $1 OR t.contract_addr = $1)`
 	if ch > 0 {
 		args = append(args, ch, ci)
 		q += fmt.Sprintf(" AND (height, tx_index) < ($%d, $%d)", len(args)-1, len(args))
@@ -142,21 +145,33 @@ func (s *Store) AddressEVMTxs(ctx context.Context, addrHex []byte, cursor string
 	var rowsBuf []row
 	for rows.Next() {
 		var (
-			t      EVMTxSummary
-			hash   []byte
-			from   []byte
-			to     []byte
-			status int16
-			idx    int
+			t        EVMTxSummary
+			hash     []byte
+			from     []byte
+			to       []byte
+			methodID []byte
+			contract []byte
+			sig      *string
+			status   int16
+			idx      int
 		)
 		if err := rows.Scan(&hash, &t.Height, &idx, &t.Time, &from, &to,
-			&t.Value, &status, &t.GasUsed); err != nil {
+			&t.Value, &status, &t.GasUsed, &methodID, &contract, &sig); err != nil {
 			return nil, err
 		}
 		t.Hash = "0x" + bytesToHex(hash)
 		t.From = "0x" + bytesToHex(from)
 		if len(to) > 0 {
 			t.To = "0x" + bytesToHex(to)
+		}
+		if len(methodID) == 4 {
+			t.MethodID = "0x" + bytesToHex(methodID)
+		}
+		if len(contract) > 0 {
+			t.ContractAddr = "0x" + bytesToHex(contract)
+		}
+		if sig != nil {
+			t.MethodSig = *sig
 		}
 		t.Status = int(status)
 		rowsBuf = append(rowsBuf, row{EVMTxSummary: t, idx: idx})

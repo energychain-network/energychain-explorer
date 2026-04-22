@@ -163,6 +163,32 @@ func (c *Client) GetBlockReceipts(ctx context.Context, height uint64) ([]Receipt
 	return rs, nil
 }
 
+// Call performs a read-only eth_call against the latest block. Returns the
+// raw return data (no length prefix) so the caller can ABI-decode whatever
+// the function signature dictates.
+func (c *Client) Call(ctx context.Context, to []byte, data []byte) ([]byte, error) {
+	var out hexBytes
+	args := map[string]any{
+		"to":   "0x" + hexEncode(to),
+		"data": "0x" + hexEncode(data),
+	}
+	if err := c.call(ctx, "eth_call", []any{args, "latest"}, &out); err != nil {
+		return nil, err
+	}
+	return []byte(out), nil
+}
+
+// hexEncode is a tiny no-alloc helper for the eth_call wrapper above.
+func hexEncode(b []byte) string {
+	const hexdigits = "0123456789abcdef"
+	out := make([]byte, len(b)*2)
+	for i, v := range b {
+		out[i*2] = hexdigits[v>>4]
+		out[i*2+1] = hexdigits[v&0x0f]
+	}
+	return string(out)
+}
+
 // TraceBlock invokes debug_traceBlockByNumber with the callTracer. Returns
 // the per-tx call trees as raw JSON for the custom decoder layer to walk.
 func (c *Client) TraceBlock(ctx context.Context, height uint64) ([]json.RawMessage, error) {

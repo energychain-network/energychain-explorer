@@ -49,6 +49,15 @@ type Overview struct {
 	ActiveValidators   int64     `json:"active_validators"`
 	TotalVotingPower   string    `json:"total_voting_power"`
 	AvgBlockIntervalS  *float64  `json:"avg_block_interval_s,omitempty"`
+
+	// 0006_ux_v2 — lifetime + health metrics.
+	TotalCosmosTxs        int64    `json:"total_cosmos_txs"`
+	TotalEVMTxs           int64    `json:"total_evm_txs"`
+	TotalTxs              int64    `json:"total_txs"` // convenience: cosmos + evm
+	TotalContracts        int64    `json:"total_contracts"`
+	TotalAddresses        int64    `json:"total_addresses"`
+	CurrentGasPriceWei    *string  `json:"current_gas_price_wei,omitempty"`
+	AvgSignersPerBlock100 *float64 `json:"avg_signers_per_block_100,omitempty"`
 }
 
 type BlockSummary struct {
@@ -82,14 +91,17 @@ type CosmosTxSummary struct {
 }
 
 type EVMTxSummary struct {
-	Hash    string    `json:"hash"`
-	Height  int64     `json:"height"`
-	Time    time.Time `json:"time"`
-	From    string    `json:"from"`
-	To      string    `json:"to,omitempty"`
-	Value   string    `json:"value"`
-	Status  int       `json:"status"`
-	GasUsed int64     `json:"gas_used"`
+	Hash         string    `json:"hash"`
+	Height       int64     `json:"height"`
+	Time         time.Time `json:"time"`
+	From         string    `json:"from"`
+	To           string    `json:"to,omitempty"`
+	Value        string    `json:"value"`
+	Status       int       `json:"status"`
+	GasUsed      int64     `json:"gas_used"`
+	MethodID     string    `json:"method_id,omitempty"`     // 0x + 4 byte hex selector
+	MethodSig    string    `json:"method_sig,omitempty"`    // e.g. "transfer(address,uint256)"
+	ContractAddr string    `json:"contract_addr,omitempty"` // set on contract-creation
 }
 
 type Validator struct {
@@ -126,15 +138,26 @@ func (s *Store) Overview(ctx context.Context) (Overview, error) {
 		SELECT latest_height, latest_block_time, blocks_24h,
 		       cosmos_txs_24h, evm_txs_24h, token_transfers_24h,
 		       energy_records_24h, active_validators,
-		       COALESCE(total_voting_power::text, '0')
+		       COALESCE(total_voting_power::text, '0'),
+		       COALESCE(total_cosmos_txs, 0),
+		       COALESCE(total_evm_txs, 0),
+		       COALESCE(total_contracts, 0),
+		       COALESCE(total_addresses, 0),
+		       current_gas_price_wei::text,
+		       avg_signers_per_block_100
 		FROM mv_24h_overview LIMIT 1`)
+	var gasPx *string
 	if err := row.Scan(&o.LatestHeight, &o.LatestBlockTime, &o.Blocks24h,
 		&o.CosmosTxs24h, &o.EVMTxs24h, &o.TokenTransfers24h,
-		&o.EnergyRecords24h, &o.ActiveValidators, &o.TotalVotingPower); err != nil {
+		&o.EnergyRecords24h, &o.ActiveValidators, &o.TotalVotingPower,
+		&o.TotalCosmosTxs, &o.TotalEVMTxs, &o.TotalContracts, &o.TotalAddresses,
+		&gasPx, &o.AvgSignersPerBlock100); err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return o, err
 		}
 	}
+	o.TotalTxs = o.TotalCosmosTxs + o.TotalEVMTxs
+	o.CurrentGasPriceWei = gasPx
 
 	// rolling 1-min interval (last 60 minutes, weighted average).
 	var avg *float64
@@ -240,9 +263,14 @@ func (s *Store) LatestEVMTxs(ctx context.Context, limit int) ([]EVMTxSummary, er
 		limit = 20
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT hash, height, block_time, from_addr, to_addr,
-		       COALESCE(value::text,'0'), status, gas_used
-		  FROM evm_txs ORDER BY height DESC, tx_index DESC LIMIT $1`, limit)
+		SELECT t.hash, t.height, t.block_time, t.from_addr, t.to_addr,
+		       COALESCE(t.value::text,'0'), t.status, t.gas_used,
+		       t.method_id, t.contract_addr,
+		       (SELECT signature FROM evm_method_signatures s
+		         WHERE s.selector = t.method_id LIMIT 1) AS method_sig
+		  FROM evm_txs t
+		 ORDER BY t.height DESC, t.tx_index DESC
+		 LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -250,20 +278,32 @@ func (s *Store) LatestEVMTxs(ctx context.Context, limit int) ([]EVMTxSummary, er
 	var out []EVMTxSummary
 	for rows.Next() {
 		var (
-			t      EVMTxSummary
-			hash   []byte
-			from   []byte
-			to     []byte
-			status int16
+			t        EVMTxSummary
+			hash     []byte
+			from     []byte
+			to       []byte
+			methodID []byte
+			contract []byte
+			sig      *string
+			status   int16
 		)
 		if err := rows.Scan(&hash, &t.Height, &t.Time, &from, &to,
-			&t.Value, &status, &t.GasUsed); err != nil {
+			&t.Value, &status, &t.GasUsed, &methodID, &contract, &sig); err != nil {
 			return nil, err
 		}
 		t.Hash = "0x" + bytesToHex(hash)
 		t.From = "0x" + bytesToHex(from)
 		if len(to) > 0 {
 			t.To = "0x" + bytesToHex(to)
+		}
+		if len(methodID) == 4 {
+			t.MethodID = "0x" + bytesToHex(methodID)
+		}
+		if len(contract) > 0 {
+			t.ContractAddr = "0x" + bytesToHex(contract)
+		}
+		if sig != nil {
+			t.MethodSig = *sig
 		}
 		t.Status = int(status)
 		out = append(out, t)

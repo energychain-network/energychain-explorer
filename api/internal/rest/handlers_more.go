@@ -591,17 +591,22 @@ func (s *Server) handleAddressExportCSV(w http.ResponseWriter, r *http.Request) 
 // ---------- Charts -----------------------------------------------------------
 
 func (s *Server) handleChartTPS(w http.ResponseWriter, r *http.Request) {
+	rng := parseChartRange(r)
 	rows, err := s.Store.Pool.Query(r.Context(), `
-		SELECT minute, blocks, COALESCE(txs,0)::bigint, COALESCE(gas_used,0)::bigint,
-		       COALESCE(avg_block_interval_s, 0)::float8
+		SELECT date_trunc($1, minute) AS bucket,
+		       sum(blocks)::bigint AS blocks,
+		       sum(COALESCE(txs,0))::bigint AS txs,
+		       sum(COALESCE(gas_used,0))::bigint AS gas_used,
+		       avg(COALESCE(avg_block_interval_s,0))::float8 AS avg_interval
 		  FROM mv_minute_stats
-		 WHERE minute > now() - interval '6 hours'
-		 ORDER BY minute`)
+		 WHERE minute > now() - $2::interval
+		 GROUP BY 1 ORDER BY 1`, rng.bucket, rng.interval)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	defer rows.Close()
+	bucketSec := bucketSeconds(rng.bucket)
 	out := []map[string]any{}
 	for rows.Next() {
 		var t time.Time
@@ -609,8 +614,8 @@ func (s *Server) handleChartTPS(w http.ResponseWriter, r *http.Request) {
 		var avgI float64
 		if err := rows.Scan(&t, &blocks, &txs, &gas, &avgI); err == nil {
 			tps := 0.0
-			if blocks > 0 {
-				tps = float64(txs) / 60.0
+			if bucketSec > 0 {
+				tps = float64(txs) / float64(bucketSec)
 			}
 			out = append(out, map[string]any{
 				"time": t, "blocks": blocks,
@@ -622,14 +627,32 @@ func (s *Server) handleChartTPS(w http.ResponseWriter, r *http.Request) {
 	writeData(w, out)
 }
 
+// bucketSeconds returns the wall-clock width of a chart bucket. Used to derive
+// rate metrics (TPS / blocks-per-second) without baking the range into every
+// query.
+func bucketSeconds(bucket string) int64 {
+	switch bucket {
+	case "minute":
+		return 60
+	case "5 minutes":
+		return 300
+	case "hour":
+		return 3600
+	case "day":
+		return 86400
+	}
+	return 60
+}
+
 func (s *Server) handleChartGasPrice(w http.ResponseWriter, r *http.Request) {
+	rng := parseChartRange(r)
 	rows, err := s.Store.Pool.Query(r.Context(), `
-		SELECT date_trunc('minute', block_time) AS bucket,
+		SELECT date_trunc($1, block_time) AS bucket,
 		       avg(gas_price)::text, max(gas_price)::text, min(gas_price)::text,
 		       count(*)::bigint
 		  FROM evm_txs
-		 WHERE block_time > now() - interval '6 hours' AND gas_price IS NOT NULL
-		 GROUP BY 1 ORDER BY 1`)
+		 WHERE block_time > now() - $2::interval AND gas_price IS NOT NULL
+		 GROUP BY 1 ORDER BY 1`, rng.bucket, rng.interval)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

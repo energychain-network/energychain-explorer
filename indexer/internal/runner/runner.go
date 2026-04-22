@@ -98,6 +98,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	// daily aggregates so the writer never has to think about it.
 	go r.runPartitionLoop(ctx)
 	go r.runSignaturesArchiveLoop(ctx)
+	go r.runTokenMetadataLoop(ctx)
 
 	for {
 		select {

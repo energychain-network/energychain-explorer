@@ -96,6 +96,9 @@ func (s *Server) Mount(r chi.Router) {
 		r.Get("/charts/tps", s.handleChartTPS)
 		r.Get("/charts/gas-price", s.handleChartGasPrice)
 		r.Get("/charts/validator-share", s.handleChartValidatorShare)
+		r.Get("/charts/blocks-per-min", s.handleChartBlocksPerMin)
+		r.Get("/charts/gas-per-block", s.handleChartGasPerBlock)
+		r.Get("/charts/active-addresses", s.handleChartActiveAddresses)
 
 		r.Get("/energy/records", s.handleEnergyRecords)
 		r.Get("/energy/batches", s.handleEnergyBatches)
