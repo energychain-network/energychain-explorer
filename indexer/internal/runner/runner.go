@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog"
 
 	"energychain/explorer/indexer/internal/config"
@@ -53,6 +54,23 @@ type Runner struct {
 type proposerInfo struct {
 	operator string
 	moniker  string
+}
+
+// withSavepoint runs fn inside a nested transaction (SAVEPOINT under the
+// hood, courtesy of pgx v5). When fn returns an error, only the writes made
+// against the inner tx are rolled back; the outer tx remains usable. This is
+// the canonical fix for "decoder warns and continues" patterns that would
+// otherwise leave the outer tx in PG state 25P02 and stall progress.
+func withSavepoint(ctx context.Context, tx pgx.Tx, fn func(pgx.Tx) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := fn(sp); err != nil {
+		_ = sp.Rollback(ctx)
+		return err
+	}
+	return sp.Commit(ctx)
 }
 
 func New(cfg *config.Config, store *storage.Store, pub *pubsub.Publisher, log zerolog.Logger) *Runner {
@@ -208,23 +226,42 @@ func (r *Runner) ingestOne(ctx context.Context, height int64, prevHash []byte) e
 			txHashB, _ = hex.DecodeString(strings.TrimPrefix(res.Txs[idx].Hash, "0x"))
 		}
 		evts := normaliseEvents(txRes.Events)
-		dr, err := custom.Decode(ctx, tx, height, blockTime, txHashB, evts)
-		if err != nil {
+		// Each per-tx decoder runs inside its own SAVEPOINT so that a single
+		// malformed event (e.g. a hex field that fails to decode under a
+		// custom encoder) only rolls back its own writes, not the whole block.
+		// Without this, a Warn-only handler still leaves the outer tx in an
+		// aborted state (PG SQLSTATE 25P02), which silently sticks the
+		// indexer on the offending block forever.
+		var dr *custom.DecodeResult
+		if err := withSavepoint(ctx, tx, func(sp pgx.Tx) error {
+			var derr error
+			dr, derr = custom.Decode(ctx, sp, height, blockTime, txHashB, evts)
+			return derr
+		}); err != nil {
 			r.log.Warn().Err(err).Int64("height", height).Msg("custom decode failed")
 		}
 		customRes.Merge(dr)
-		if err := cosmos.DecodeStakingGov(ctx, tx, height, blockTime, txHashB, evts); err != nil {
+		if err := withSavepoint(ctx, tx, func(sp pgx.Tx) error {
+			return cosmos.DecodeStakingGov(ctx, sp, height, blockTime, txHashB, evts)
+		}); err != nil {
 			r.log.Warn().Err(err).Int64("height", height).Msg("staking/gov decode failed")
 		}
 	}
 	// finalize-block events (custom modules can emit there, e.g. epoch hooks).
 	finalEvts := normaliseEvents(br.Result.FinalizeBlockEvts)
-	if dr, err := custom.Decode(ctx, tx, height, blockTime, nil, finalEvts); err != nil {
+	var finalDR *custom.DecodeResult
+	if err := withSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var derr error
+		finalDR, derr = custom.Decode(ctx, sp, height, blockTime, nil, finalEvts)
+		return derr
+	}); err != nil {
 		r.log.Warn().Err(err).Int64("height", height).Msg("finalize decode failed")
 	} else {
-		customRes.Merge(dr)
+		customRes.Merge(finalDR)
 	}
-	if err := cosmos.DecodeStakingGov(ctx, tx, height, blockTime, nil, finalEvts); err != nil {
+	if err := withSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		return cosmos.DecodeStakingGov(ctx, sp, height, blockTime, nil, finalEvts)
+	}); err != nil {
 		r.log.Warn().Err(err).Int64("height", height).Msg("finalize staking decode failed")
 	}
 
