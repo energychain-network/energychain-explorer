@@ -232,9 +232,32 @@ function SearchBox() {
   const [v, setV] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [open, setOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   const t = useTranslations('common');
 
+  // Detect mac so we can render the right modifier in the hint kbd.
+  const [isMac, setIsMac] = useState(false);
   useEffect(() => {
+    setIsMac(/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''));
+  }, []);
+
+  // Cmd+K (mac) / Ctrl+K (others) focuses the search box from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  useEffect(() => {
+    setHighlight(0);
     if (!v || v.trim().length < 2) {
       setResults([]);
       return;
@@ -257,6 +280,31 @@ function SearchBox() {
     };
   }, [v]);
 
+  const goto = (href: string) => {
+    setOpen(false);
+    setV('');
+    window.location.assign(href);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open || results.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlight((h) => Math.min(results.length - 1, h + 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlight((h) => Math.max(0, h - 1));
+    } else if (e.key === 'Enter') {
+      const r = results[highlight];
+      if (r?.href) {
+        e.preventDefault();
+        goto(r.href);
+      }
+    } else if (e.key === 'Escape') {
+      setOpen(false);
+    }
+  };
+
   return (
     <div className="relative hidden md:block">
       <form
@@ -266,6 +314,7 @@ function SearchBox() {
       >
         <Search size={14} className="text-ink-400" />
         <input
+          ref={inputRef}
           name="q"
           value={v}
           onChange={(e) => {
@@ -274,29 +323,53 @@ function SearchBox() {
           }}
           onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onKeyDown={onKeyDown}
           placeholder={t('search')}
           className="w-full bg-transparent text-sm outline-none placeholder:text-ink-400"
+          aria-label="Search"
+          aria-autocomplete="list"
+          aria-controls="search-results"
         />
-        <kbd className="hidden rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-ink-400 xl:inline">
-          ↵
+        <kbd className="hidden select-none rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-ink-400 xl:inline">
+          {isMac ? '⌘K' : 'Ctrl+K'}
         </kbd>
       </form>
       {open && results.length > 0 && (
-        <div className="absolute right-0 mt-2 w-96 overflow-hidden rounded-lg border border-white/10 bg-ink-950/95 shadow-xl backdrop-blur-xl">
+        <div
+          id="search-results"
+          role="listbox"
+          className="absolute right-0 mt-2 w-96 overflow-hidden rounded-lg border border-white/10 bg-ink-950/95 shadow-xl backdrop-blur-xl"
+        >
           {results.map((r, i) => (
             <Link
               key={i}
               href={r.href}
+              role="option"
+              aria-selected={i === highlight}
               onMouseDown={(e) => e.preventDefault()}
-              className="flex items-center justify-between gap-3 border-b border-white/5 px-3 py-2 text-xs hover:bg-white/[0.05] last:border-0"
+              onMouseEnter={() => setHighlight(i)}
+              className={cn(
+                'flex items-center justify-between gap-3 border-b border-white/5 px-3 py-2 text-xs last:border-0',
+                i === highlight ? 'bg-white/[0.06]' : 'hover:bg-white/[0.05]',
+              )}
             >
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-ink-100">{r.label}</span>
-                {r.subtitle && <span className="truncate text-[10px] text-ink-500">{r.subtitle}</span>}
+                {r.subtitle && (
+                  <span className="truncate text-[10px] text-ink-500">{r.subtitle}</span>
+                )}
               </span>
-              <span className="rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] uppercase text-energy-400">{r.kind}</span>
+              <span className="rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] uppercase text-energy-400">
+                {r.kind}
+              </span>
             </Link>
           ))}
+        </div>
+      )}
+      {open && v.trim().length >= 2 && results.length === 0 && (
+        <div className="absolute right-0 mt-2 w-96 overflow-hidden rounded-lg border border-white/10 bg-ink-950/95 px-3 py-2 text-xs text-ink-400 shadow-xl backdrop-blur-xl">
+          No matches for <span className="text-ink-200">"{v}"</span>. Press Enter to
+          run full search.
         </div>
       )}
     </div>

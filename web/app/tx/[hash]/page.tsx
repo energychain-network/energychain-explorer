@@ -9,6 +9,8 @@ import {
   uecyToECY,
 } from '@/lib/utils';
 import { Card, HashChip, AddrChip, Badge, CopyButton } from '@/components/ui';
+import { decodeInput, decodeLog, formatArg, type DecodedArg } from '@/lib/decode';
+import { labelOf } from '@/lib/sigs';
 
 export const revalidate = 30;
 
@@ -492,32 +494,12 @@ function CosmosEventsCard({ events }: { events: Evt[] }) {
   );
 }
 
-// Topic0 → human-readable signature for the few events we want to recognise
-// without pulling in a full ABI decoder. Anything else falls back to raw hex.
-const KNOWN_TOPICS: Record<string, { name: string; topics: string[] }> = {
-  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef': {
-    name: 'Transfer(address,address,uint256)',
-    topics: ['from', 'to', 'value'],
-  },
-  '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925': {
-    name: 'Approval(address,address,uint256)',
-    topics: ['owner', 'spender', 'value'],
-  },
-  '0x1c411e9a96e071241c2f21f7726b17ae89e3cab4c78be50e062b03a9fffbbad1': {
-    name: 'Sync(uint112,uint112)',
-    topics: [],
-  },
-  '0xd78ad95fa46c994b6551d0da85fc275fe613ce37657fb8d5e3d130840159d822': {
-    name: 'Swap',
-    topics: ['sender', 'amount0In', 'amount1In', 'amount0Out', 'amount1Out', 'to'],
-  },
-};
-
-function decodeTopicAddress(topic?: string) {
-  if (!topic || topic.length !== 66) return topic ?? '';
-  return '0x' + topic.slice(-40);
-}
-
+/**
+ * EvmLogsCard renders every log emitted by the transaction. We try to decode
+ * each log against the built-in event-signature table from `lib/decode.ts`;
+ * recognised events render as a friendly two-column key/value table while
+ * unknown events fall back to the previous raw topic+data view.
+ */
 function EvmLogsCard({ logs }: { logs: any[] }) {
   return (
     <Card>
@@ -526,39 +508,65 @@ function EvmLogsCard({ logs }: { logs: any[] }) {
       </h2>
       <div className="space-y-3">
         {logs.map((l: any) => {
-          const topic0 = l.topics?.[0];
-          const known = topic0 ? KNOWN_TOPICS[topic0.toLowerCase()] : undefined;
+          const topics: string[] = l.topics || [];
+          const decoded = decodeLog(topics, l.data || '0x');
           return (
             <div key={l.index} className="glass-soft p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <AddrChip value={l.address} href={`/address/${l.address}`} short={false} />
                 <div className="flex items-center gap-2 text-[11px] text-ink-400">
-                  {known && <Badge tone="success">{known.name}</Badge>}
+                  {decoded && (
+                    <span title={decoded.signature}>
+                      <Badge tone="success">{decoded.name}</Badge>
+                    </span>
+                  )}
                   <span>log #{l.index}</span>
                 </div>
               </div>
-              <div className="mt-2 space-y-1">
-                {(l.topics || []).map((t: string, i: number) => (
-                  <div
-                    key={i}
-                    className="flex flex-wrap items-baseline gap-2 text-[11px]"
-                  >
-                    <span className="w-16 shrink-0 text-ink-400">topic{i}</span>
-                    <span className="mono break-all text-ink-200">{t}</span>
-                    {known && i > 0 && i <= known.topics.length && (
-                      <span className="text-ink-500">
-                        {known.topics[i - 1]}: {decodeTopicAddress(t)}
-                      </span>
+
+              {decoded ? (
+                <DecodedArgsTable args={decoded.args} />
+              ) : (
+                <div className="mt-2 space-y-1">
+                  {topics.map((t, i) => (
+                    <div
+                      key={i}
+                      className="flex flex-wrap items-baseline gap-2 text-[11px]"
+                    >
+                      <span className="w-16 shrink-0 text-ink-400">topic{i}</span>
+                      <span className="mono break-all text-ink-200">{t}</span>
+                    </div>
+                  ))}
+                  {l.data && l.data !== '0x' && (
+                    <div className="flex flex-wrap items-baseline gap-2 text-[11px]">
+                      <span className="w-16 shrink-0 text-ink-400">data</span>
+                      <span className="mono break-all text-ink-200">{l.data}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {decoded && (topics.length > 0 || (l.data && l.data !== '0x')) && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-[10px] uppercase tracking-wider text-ink-500 hover:text-ink-300">
+                    raw topics + data
+                  </summary>
+                  <div className="mt-2 space-y-1">
+                    {topics.map((t, i) => (
+                      <div key={i} className="flex flex-wrap gap-2 text-[11px]">
+                        <span className="w-16 shrink-0 text-ink-400">topic{i}</span>
+                        <span className="mono break-all text-ink-300">{t}</span>
+                      </div>
+                    ))}
+                    {l.data && l.data !== '0x' && (
+                      <div className="flex flex-wrap gap-2 text-[11px]">
+                        <span className="w-16 shrink-0 text-ink-400">data</span>
+                        <span className="mono break-all text-ink-300">{l.data}</span>
+                      </div>
                     )}
                   </div>
-                ))}
-                {l.data && l.data !== '0x' && (
-                  <div className="flex flex-wrap items-baseline gap-2 text-[11px]">
-                    <span className="w-16 shrink-0 text-ink-400">data</span>
-                    <span className="mono break-all text-ink-200">{l.data}</span>
-                  </div>
-                )}
-              </div>
+                </details>
+              )}
             </div>
           );
         })}
@@ -567,10 +575,20 @@ function EvmLogsCard({ logs }: { logs: any[] }) {
   );
 }
 
+/**
+ * EvmInputCard prefers a decoded view of calldata when we recognise the 4-byte
+ * selector (built-in dictionary today, contract ABI later when verification
+ * lands). Falls back to the previous "selector + raw hex" layout otherwise.
+ */
 function EvmInputCard({ tx }: { tx: any }) {
   const input: string = tx.input || '0x';
   const isEmpty = !input || input === '0x';
   const bytes = isEmpty ? 0 : Math.max(0, (input.length - 2) / 2);
+  const decoded = !isEmpty ? decodeInput(input) : null;
+  const friendlyLabel = tx.method_id
+    ? labelOf(tx.method_id, tx.method_sig)
+    : null;
+
   return (
     <Card>
       <h2 className="mb-3 text-sm font-medium uppercase tracking-wider text-ink-400">
@@ -588,7 +606,30 @@ function EvmInputCard({ tx }: { tx: any }) {
                 <span className="mono text-ink-200">{tx.method_id}</span>
               </>
             )}
+            {friendlyLabel && <Badge tone="success">{friendlyLabel}</Badge>}
+            {decoded?.source === 'sigs' && (
+              <span className="text-[11px] text-ink-500">decoded via 4byte dictionary</span>
+            )}
+            {decoded?.source === 'abi' && (
+              <span className="text-[11px] text-energy-400">decoded via verified ABI</span>
+            )}
           </div>
+
+          {decoded ? (
+            <>
+              <div className="mt-2 mono text-[11px] text-ink-300">
+                {decoded.signature}
+              </div>
+              <DecodedArgsTable args={decoded.args} />
+            </>
+          ) : (
+            tx.method_sig && (
+              <div className="mt-2 mono text-[11px] text-ink-400">
+                signature: {tx.method_sig}
+              </div>
+            )
+          )}
+
           <details className="mt-3">
             <summary className="cursor-pointer text-[11px] uppercase tracking-wider text-ink-500 hover:text-ink-300">
               show raw calldata
@@ -600,5 +641,69 @@ function EvmInputCard({ tx }: { tx: any }) {
         </>
       )}
     </Card>
+  );
+}
+
+/**
+ * DecodedArgsTable renders the named arguments returned by the decoder. Address
+ * args become clickable AddrChips; everything else is mono-formatted via the
+ * shared `formatArg` helper. Designed to be reused by the input card and any
+ * recognised event log.
+ */
+function DecodedArgsTable({ args }: { args: DecodedArg[] }) {
+  if (!args.length) {
+    return <div className="mt-2 text-[11px] text-ink-500">(no arguments)</div>;
+  }
+  return (
+    <div className="mt-3 overflow-hidden rounded-md border border-white/5">
+      <table className="w-full text-[12px]">
+        <tbody>
+          {args.map((a, i) => (
+            <tr key={i} className="align-top border-t border-white/5 first:border-t-0">
+              <td className="w-32 shrink-0 px-3 py-2 text-ink-400">
+                <span className="mono text-ink-300">{a.name}</span>
+                <span className="ml-1 text-[10px] text-ink-500">{a.type}</span>
+              </td>
+              <td className="px-3 py-2 text-ink-100">
+                <DecodedValue arg={a} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DecodedValue({ arg }: { arg: DecodedArg }) {
+  const { type, value } = arg;
+  if (value == null) return <span className="text-ink-500">null</span>;
+  if (type === 'address') {
+    const addr = String(value).toLowerCase();
+    return <AddrChip value={addr} href={`/address/${addr}`} short={false} />;
+  }
+  if (type === 'address[]' && Array.isArray(value)) {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        {(value as unknown[]).map((v, i) => (
+          <AddrChip
+            key={i}
+            value={String(v).toLowerCase()}
+            href={`/address/${String(v).toLowerCase()}`}
+          />
+        ))}
+      </div>
+    );
+  }
+  if (type === 'bool') {
+    return <Badge tone={value ? 'success' : 'default'}>{String(value)}</Badge>;
+  }
+  if (type.startsWith('bytes')) {
+    return (
+      <span className="mono break-all text-[11px] text-ink-200">{String(value)}</span>
+    );
+  }
+  return (
+    <span className="mono break-all text-ink-200">{formatArg(arg, { max: 200 })}</span>
   );
 }

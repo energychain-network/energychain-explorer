@@ -1,7 +1,9 @@
 import { notFound } from 'next/navigation';
 import { api } from '@/lib/api';
 import { num, fullDate, timeAgo, decimals } from '@/lib/utils';
+import Link from 'next/link';
 import { Card, AddrChip, Badge, Stat, CopyButton } from '@/components/ui';
+import { TokenIcon } from '@/components/token-icon';
 import { AddressTabs } from './tabs';
 
 export const revalidate = 5;
@@ -79,18 +81,45 @@ export default async function AddressPage({ params }: { params: { addr: string }
         <Card>
           <h2 className="text-sm font-medium uppercase tracking-wider text-ink-400">Token holdings</h2>
           <div className="mt-3 grid gap-2">
-            {((o as any).token_holdings || []).map((t: any, i: number) => (
-              <div key={i} className="flex items-center justify-between glass-soft px-4 py-2">
-                <div className="flex items-center gap-2">
-                  <Badge tone="default">{t.type}</Badge>
-                  <a className="text-sm text-energy-400 hover:underline" href={`/tokens/${t.contract}`}>
-                    {t.symbol || t.name || t.contract.slice(0, 10)}
-                  </a>
-                  {t.token_id && <span className="text-xs text-ink-400">#{t.token_id}</span>}
-                </div>
-                <span className="num text-ink-100">{t.balance}</span>
-              </div>
-            ))}
+            {((o as any).token_holdings || []).map((t: any, i: number) => {
+              const isNFT = t.type === 'erc721' || t.type === 'erc1155';
+              const balance = isNFT
+                ? num(t.balance)
+                : t.decimals != null
+                ? `${decimals(t.balance, t.decimals, 4)}${t.symbol ? ` ${t.symbol}` : ''}`
+                : t.balance;
+              return (
+                <Link
+                  key={i}
+                  href={`/tokens/${t.contract}`}
+                  className="flex items-center justify-between gap-3 rounded-lg glass-soft px-3 py-2 hover:bg-white/[0.05]"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <TokenIcon
+                      address={t.contract}
+                      symbol={t.symbol}
+                      name={t.name}
+                      size={26}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm text-ink-100">
+                          {t.name || t.symbol || `${t.contract.slice(0, 10)}…`}
+                        </span>
+                        <Badge tone="default">{t.type}</Badge>
+                        {t.token_id && (
+                          <span className="text-[11px] text-ink-400">#{t.token_id}</span>
+                        )}
+                      </div>
+                      {t.symbol && t.name && (
+                        <div className="text-[11px] text-ink-400">{t.symbol}</div>
+                      )}
+                    </div>
+                  </div>
+                  <span className="num text-sm text-ink-100">{balance}</span>
+                </Link>
+              );
+            })}
             {!(o as any).token_holdings?.length && (
               <div className="text-sm text-ink-400">No token holdings.</div>
             )}

@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { Activity } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Activity, Pause, Play, AlertTriangle } from 'lucide-react';
 import { useWS } from '@/lib/ws';
 import { Badge, HashChip, Table } from '@/components/ui';
 import { decimals, num, timeAgo } from '@/lib/utils';
@@ -37,9 +37,61 @@ export function LiveFeed({
   const [ctxs, setCtxs] = useState<LiveCosmosTx[]>(() => initialCosmosTxs.map(normaliseCosmosTx));
   const [etxs, setEtxs] = useState<LiveEVMTx[]>(() => initialEVMTxs.map(normaliseEVMTx));
   const [pulse, setPulse] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  const queue = useRef<{ blocks: LiveBlock[]; ctxs: LiveCosmosTx[]; etxs: LiveEVMTx[] }>({
+    blocks: [],
+    ctxs: [],
+    etxs: [],
+  });
+  const [queuedCount, setQueuedCount] = useState(0);
+
+  // Track when the last frame arrived so we can show a "stalled" warning when
+  // the WS is marked connected but we haven't seen anything in a while. We use
+  // a ref + a 1s ticker to avoid re-renders on every WS frame.
+  const lastFrameRef = useRef<number>(Date.now());
+  const [stalledFor, setStalledFor] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => {
+      setStalledFor(Math.floor((Date.now() - lastFrameRef.current) / 1000));
+    }, 1000);
+    return () => clearInterval(id);
+  }, []);
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (!paused) {
+      const q = queue.current;
+      if (q.blocks.length || q.ctxs.length || q.etxs.length) {
+        if (q.blocks.length) {
+          setBlocks((prev) => mergeUnique([...q.blocks, ...prev], (x) => x.height).slice(0, MAX));
+        }
+        if (q.ctxs.length) {
+          setCtxs((prev) => mergeUnique([...q.ctxs, ...prev], (x) => x.hash).slice(0, MAX));
+        }
+        if (q.etxs.length) {
+          setEtxs((prev) => mergeUnique([...q.etxs, ...prev], (x) => x.hash).slice(0, MAX));
+        }
+        queue.current = { blocks: [], ctxs: [], etxs: [] };
+        setQueuedCount(0);
+      }
+    }
+  }, [paused]);
 
   const { connected } = useWS(['blocks', 'cosmos_txs', 'evm_txs'], (m) => {
     setPulse((p) => p + 1);
+    lastFrameRef.current = Date.now();
+    if (pausedRef.current) {
+      const q = queue.current;
+      if (m.channel === 'blocks') q.blocks.unshift(m.payload as LiveBlock);
+      else if (m.channel === 'cosmos_txs') q.ctxs.unshift(m.payload as LiveCosmosTx);
+      else if (m.channel === 'evm_txs') q.etxs.unshift(m.payload as LiveEVMTx);
+      // Cap each queue at MAX so memory stays bounded while paused.
+      if (q.blocks.length > MAX) q.blocks.length = MAX;
+      if (q.ctxs.length > MAX) q.ctxs.length = MAX;
+      if (q.etxs.length > MAX) q.etxs.length = MAX;
+      setQueuedCount(q.blocks.length + q.ctxs.length + q.etxs.length);
+      return;
+    }
     if (m.channel === 'blocks') {
       const b = m.payload as LiveBlock;
       setBlocks((prev) => mergeUnique([b, ...prev], (x) => x.height).slice(0, MAX));
@@ -52,8 +104,47 @@ export function LiveFeed({
     }
   });
 
+  // "Stalled" once we've been connected for a while without traffic. Threshold
+  // chosen as ~5× the avg block time to ride out single missed blocks.
+  const stalled = connected && !paused && stalledFor >= 8;
+
   return (
-    <section className="grid gap-6 lg:grid-cols-3">
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-block h-2 w-2 rounded-full ${
+              connected
+                ? paused
+                  ? 'bg-warn animate-pulse'
+                  : 'bg-energy-400 animate-pulseGlow'
+                : 'bg-danger'
+            }`}
+          />
+          <span className="text-xs uppercase tracking-wider text-ink-300">
+            {connected ? (paused ? 'Paused' : 'Live feed') : 'Disconnected'}
+          </span>
+          {stalled && (
+            <span className="flex items-center gap-1 rounded-full border border-warn/30 bg-warn/10 px-2 py-0.5 text-[11px] text-warn">
+              <AlertTriangle size={11} /> indexer behind · no frames for {stalledFor}s
+            </span>
+          )}
+          {paused && queuedCount > 0 && (
+            <span className="rounded-full border border-warn/30 bg-warn/10 px-2 py-0.5 text-[11px] text-warn">
+              {queuedCount} queued
+            </span>
+          )}
+        </div>
+        <button
+          onClick={() => setPaused((p) => !p)}
+          className="flex items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-ink-200 hover:bg-white/[0.07]"
+          aria-label={paused ? 'Resume live feed' : 'Pause live feed'}
+        >
+          {paused ? <Play size={12} /> : <Pause size={12} />}
+          {paused ? 'Resume' : 'Pause'}
+        </button>
+      </div>
+      <div className="grid gap-6 lg:grid-cols-3">
       <Pane title="Live blocks" connected={connected} pulse={pulse}>
         <Table>
           <tbody>
@@ -134,6 +225,7 @@ export function LiveFeed({
           </tbody>
         </Table>
       </Pane>
+      </div>
     </section>
   );
 }

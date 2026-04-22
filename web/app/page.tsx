@@ -1,23 +1,42 @@
 import Link from 'next/link';
 import { ArrowRight, Boxes, Cpu, Layers, ShieldCheck, Zap } from 'lucide-react';
 import { api } from '@/lib/api';
-import { num, decimals, timeAgo, shortHash } from '@/lib/utils';
+import { num, decimals, timeAgo, shortHash, gwei } from '@/lib/utils';
 import { Card, Stat, SectionTitle, HashChip, AddrChip, Badge, Table } from '@/components/ui';
+import { Sparkline } from '@/components/sparkline';
 import { LiveFeed } from '@/components/live-feed';
 import { TPSChart } from './charts/charts';
+import { labelOf } from '@/lib/sigs';
 
 export const revalidate = 2;
 
 export default async function HomePage() {
-  const [overview, blocks, cosmosTxs, evmTxs, validators, energy, tps] = await Promise.all([
+  const [overview, blocks, cosmosTxs, evmTxs, validators, energy, tps, blocksMin] = await Promise.all([
     safe(api.overview()),
     safe(api.blocks(8)),
     safe(api.cosmosTxs(6)),
     safe(api.evmTxs(6)),
     safe(api.validators()),
     safe(api.energyRecords({ limit: 6 })),
-    safe(api.chartTPS()),
+    safe(api.chartTPS('1h')),
+    safe(api.chartBlocksPerMin('1h')),
   ]);
+
+  // Sparkline series.
+  const tpsSeries = (tps ?? []).map((d: any) => Number(d.tps ?? 0));
+  const blocksSeries = (blocksMin ?? []).map((d: any) => Number(d.blocks ?? 0));
+  const txsSeries = (blocksMin ?? []).map((d: any) => Number(d.txs ?? 0));
+
+  // Avg signers / block — render as "X / Y".
+  const signers = overview?.avg_signers_per_block_100;
+  const totalVals = overview?.active_validators ?? 0;
+  const signingCoverage =
+    signers != null && totalVals > 0 ? `${Number(signers).toFixed(2)} / ${totalVals}` : '—';
+
+  // Gas price wei → gwei (handle the trailing ".000…" PG numerics emit).
+  const gasGwei = overview?.current_gas_price_wei
+    ? gwei(String(overview.current_gas_price_wei).split('.')[0])
+    : null;
 
   return (
     <div className="space-y-10">
@@ -35,24 +54,58 @@ export default async function HomePage() {
           validators, energy records, oracles and audit events with sub-second latency.
         </p>
 
-        <div className="mt-8 grid grid-cols-2 gap-4 md:grid-cols-4">
+        {/* 10-card stats (2 rows of 5 on desktop) */}
+        <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-5">
           <Stat
             label="Latest height"
             value={overview ? `#${num(overview.latest_height)}` : '—'}
-            hint={overview ? `block ${timeAgo(overview.latest_block_time)}` : ''}
+            hint={
+              <SparklineWithCaption
+                values={blocksSeries}
+                color="#22c55e"
+                caption={
+                  overview ? `block ${timeAgo(overview.latest_block_time)}` : 'no data'
+                }
+              />
+            }
             accent="energy"
             live
           />
           <Stat
+            label="Total transactions"
+            value={overview ? num(overview.total_txs ?? (overview.total_cosmos_txs ?? 0) + (overview.total_evm_txs ?? 0)) : '—'}
+            hint={
+              <SparklineWithCaption
+                values={txsSeries}
+                color="#a78bfa"
+                caption={
+                  overview
+                    ? `+${num((overview.cosmos_txs_24h ?? 0) + (overview.evm_txs_24h ?? 0))} in 24h`
+                    : ''
+                }
+              />
+            }
+            accent="plasma"
+          />
+          <Stat
             label="24h cosmos txs"
             value={overview ? num(overview.cosmos_txs_24h) : '—'}
-            hint="messages routed by SDK"
-            accent="plasma"
+            hint="SDK msg routes"
           />
           <Stat
             label="24h EVM txs"
             value={overview ? num(overview.evm_txs_24h) : '—'}
-            hint="ethereum-compatible"
+            hint={
+              <SparklineWithCaption
+                values={tpsSeries}
+                color="#22d3ee"
+                caption={
+                  overview?.avg_block_interval_s
+                    ? `~${(1 / overview.avg_block_interval_s).toFixed(1)} blk/s`
+                    : 'tps'
+                }
+              />
+            }
           />
           <Stat
             label="Active validators"
@@ -60,8 +113,46 @@ export default async function HomePage() {
             hint={
               overview?.avg_block_interval_s
                 ? `avg ${overview.avg_block_interval_s.toFixed(2)}s/block`
-                : 'consensus participants'
+                : 'consensus'
             }
+          />
+
+          <Stat
+            label="Signing coverage (100)"
+            value={signingCoverage}
+            hint={
+              signers != null && totalVals > 0
+                ? Number(signers) === totalVals
+                  ? 'all validators signed'
+                  : `${(((Number(signers) / totalVals) * 100) || 0).toFixed(1)}% signed`
+                : 'no signatures yet'
+            }
+            accent={
+              signers != null && totalVals > 0 && Number(signers) >= totalVals - 0.5
+                ? 'energy'
+                : 'warn'
+            }
+          />
+          <Stat
+            label="Current gas price"
+            value={gasGwei != null ? `${gasGwei} gwei` : '—'}
+            hint="rolling 5-min avg"
+          />
+          <Stat
+            label="Total contracts"
+            value={overview ? num(overview.total_contracts) : '—'}
+            hint="EVM contract creations"
+          />
+          <Stat
+            label="Total addresses"
+            value={overview ? num(overview.total_addresses) : '—'}
+            hint="ever held a balance"
+          />
+          <Stat
+            label="24h energy records"
+            value={overview ? num(overview.energy_records_24h) : '—'}
+            hint="x/energy module"
+            accent={overview && overview.energy_records_24h > 0 ? 'energy' : undefined}
           />
         </div>
       </section>
@@ -97,7 +188,7 @@ export default async function HomePage() {
 
       {tps && tps.length > 0 && (
         <section>
-          <SectionTitle title="Transactions per second" hint="last 6 hours" href="/charts" />
+          <SectionTitle title="Transactions per second" hint="last 1 hour" href="/charts" />
           <Card><TPSChart data={tps} /></Card>
         </section>
       )}
@@ -153,7 +244,7 @@ export default async function HomePage() {
                   <td className="px-4 py-3">
                     <HashChip value={t.hash} href={`/tx/${t.hash}`} />
                     <div className="mt-0.5 text-[11px] text-ink-400">
-                      {t.msg_types.slice(0, 2).join(', ') || '—'}
+                      {shortMsgType(t.msg_types[0]) || '—'}
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right text-[11px] text-ink-400">
@@ -168,8 +259,14 @@ export default async function HomePage() {
                   </td>
                   <td className="px-4 py-3">
                     <HashChip value={t.hash} href={`/tx/${t.hash}`} />
-                    <div className="mt-0.5 text-[11px] text-ink-400">
-                      {decimals(t.value || '0')} ECY
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-400">
+                      {labelOf(t.method_id, t.method_sig) ? (
+                        <Badge tone="default">{labelOf(t.method_id, t.method_sig)}</Badge>
+                      ) : t.method_id ? (
+                        <span className="num">{t.method_id}</span>
+                      ) : (
+                        <span>{decimals(t.value || '0')} ECY</span>
+                      )}
                     </div>
                   </td>
                   <td className="px-4 py-3 text-right text-[11px] text-ink-400">
@@ -249,6 +346,34 @@ export default async function HomePage() {
   );
 }
 
+// ---------- helpers ----------------------------------------------------------
+
 async function safe<T>(p: Promise<T>): Promise<T | null> {
   try { return await p; } catch { return null; }
+}
+
+// Cosmos msg types are like "/cosmos.bank.v1beta1.MsgSend" — show only the
+// last segment so the table cell stays narrow.
+function shortMsgType(t?: string) {
+  if (!t) return '';
+  const parts = t.split('.');
+  return parts[parts.length - 1] || t;
+}
+
+// Tiny wrapper that pairs a sparkline with a one-line caption beneath it.
+function SparklineWithCaption({
+  values,
+  color,
+  caption,
+}: {
+  values: number[];
+  color: string;
+  caption: string;
+}) {
+  return (
+    <div>
+      <Sparkline values={values} color={color} width={140} height={28} />
+      <div className="mt-0.5 text-[10.5px] text-ink-400">{caption}</div>
+    </div>
+  );
 }

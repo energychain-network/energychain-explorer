@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react';
 import { useWS } from '@/lib/ws';
 import { Badge, HashChip, Table, AddrChip } from '@/components/ui';
 import { num, timeAgo, decimals } from '@/lib/utils';
+import { labelOf } from '@/lib/sigs';
 
 /**
  * LiveBlocksList renders the /blocks list and prepends WS frames at the head.
@@ -102,6 +103,14 @@ export function LiveTxsList({
     <div className="grid gap-6 lg:grid-cols-2">
       <Pane title="Cosmos transactions" connected={connected}>
         <Table>
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-ink-400">
+              <th className="px-4 py-2">Type</th>
+              <th className="px-4 py-2">Hash</th>
+              <th className="px-4 py-2">Method</th>
+              <th className="px-4 py-2 text-right">Time</th>
+            </tr>
+          </thead>
           <tbody>
             {cosmos.map((t) => (
               <tr key={t.hash} className="row-hover border-t border-white/5">
@@ -110,19 +119,29 @@ export function LiveTxsList({
                 </td>
                 <td className="px-4 py-2.5">
                   <HashChip value={t.hash} href={`/tx/${t.hash}`} />
-                  <div className="mt-0.5 text-[11px] text-ink-400">
-                    {(t.msg_types || [])[0]?.split('.').pop() || '—'}
-                  </div>
+                </td>
+                <td className="px-4 py-2.5">
+                  <CosmosMethodCell types={t.msg_types || []} />
                 </td>
                 <td className="px-4 py-2.5 text-right text-[11px] text-ink-400">{timeAgoUnix(t.time)}</td>
               </tr>
             ))}
-            {!cosmos.length && <Empty cols={3} text="No cosmos txs yet" />}
+            {!cosmos.length && <Empty cols={4} text="No cosmos txs yet" />}
           </tbody>
         </Table>
       </Pane>
       <Pane title="EVM transactions" connected={connected}>
         <Table>
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-ink-400">
+              <th className="px-4 py-2">Type</th>
+              <th className="px-4 py-2">Hash</th>
+              <th className="px-4 py-2">Method</th>
+              <th className="px-4 py-2">From → To</th>
+              <th className="px-4 py-2 text-right">Value</th>
+              <th className="px-4 py-2 text-right">Time</th>
+            </tr>
+          </thead>
           <tbody>
             {evm.map((t) => (
               <tr key={t.hash} className="row-hover border-t border-white/5">
@@ -131,19 +150,90 @@ export function LiveTxsList({
                 </td>
                 <td className="px-4 py-2.5">
                   <HashChip value={t.hash} href={`/tx/${t.hash}`} />
-                  <div className="mt-0.5 text-[11px] text-ink-400">
+                </td>
+                <td className="px-4 py-2.5">
+                  <EvmMethodCell methodId={t.method_id} methodSig={t.method_sig} to={t.to} contractAddr={t.contract_addr} />
+                </td>
+                <td className="px-4 py-2.5">
+                  <div className="flex items-center gap-1 text-[11px] text-ink-400">
                     <AddrChip value={t.from} href={`/address/${t.from}`} />
-                    <span className="mx-1 text-ink-500">→</span>
-                    {t.to ? <AddrChip value={t.to} href={`/address/${t.to}`} /> : <span className="text-ink-400">create</span>}
+                    <span className="text-ink-500">→</span>
+                    {t.to ? (
+                      <AddrChip value={t.to} href={`/address/${t.to}`} />
+                    ) : t.contract_addr ? (
+                      <AddrChip value={t.contract_addr} href={`/address/${t.contract_addr}`} />
+                    ) : (
+                      <span className="text-ink-400">create</span>
+                    )}
                   </div>
+                </td>
+                <td className="px-4 py-2.5 text-right num text-[12px] text-ink-200">
+                  {(t.value && t.value !== '0') ? `${decimals(t.value)} ECY` : '—'}
                 </td>
                 <td className="px-4 py-2.5 text-right text-[11px] text-ink-400">{timeAgoUnix(t.time)}</td>
               </tr>
             ))}
-            {!evm.length && <Empty cols={3} text="No EVM txs yet" />}
+            {!evm.length && <Empty cols={6} text="No EVM txs yet" />}
           </tbody>
         </Table>
       </Pane>
+    </div>
+  );
+}
+
+/**
+ * EvmMethodCell summarises *what* an EVM tx actually does:
+ *   • no `to` and no `data` selector  → "Transfer" (plain ECY)
+ *   • no `to` but has data            → "Contract creation"
+ *   • has selector + known signature  → coloured Badge with friendly label
+ *   • has selector but unknown        → mono-font selector (e.g. 0xa9059cbb)
+ *   • no selector + has `to`          → "Transfer" (ECY)
+ */
+function EvmMethodCell({
+  methodId,
+  methodSig,
+  to,
+  contractAddr,
+}: {
+  methodId?: string | null;
+  methodSig?: string | null;
+  to?: string | null;
+  contractAddr?: string | null;
+}) {
+  if (!to) {
+    if (contractAddr || methodId) {
+      return <Badge tone="warn">Contract creation</Badge>;
+    }
+  }
+  if (methodId) {
+    const label = labelOf(methodId, methodSig);
+    if (label) return <Badge tone="default">{label}</Badge>;
+    return (
+      <span className="mono text-[11px] text-ink-300" title={methodSig || methodId}>
+        {methodId}
+      </span>
+    );
+  }
+  return <Badge tone="success">Transfer</Badge>;
+}
+
+/**
+ * CosmosMethodCell renders the trailing segment of the first SDK msg type.
+ * If a tx contains multiple msgs we show "+N" alongside, mirroring how
+ * Mintscan / Big Dipper render multi-msg txs.
+ */
+function CosmosMethodCell({ types }: { types: string[] }) {
+  if (!types.length) return <span className="text-[11px] text-ink-400">—</span>;
+  const first = types[0].split('.').pop() || types[0];
+  const more = types.length - 1;
+  return (
+    <div className="flex items-center gap-1.5">
+      <Badge tone="default">{first}</Badge>
+      {more > 0 && (
+        <span className="text-[11px] text-ink-400" title={types.slice(1).join('\n')}>
+          +{more}
+        </span>
+      )}
     </div>
   );
 }

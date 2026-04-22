@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { api } from '@/lib/api';
 import { Card, AddrChip, Badge, Stat, SectionTitle, EmptyState, HashChip, CopyButton } from '@/components/ui';
+import { TokenIcon } from '@/components/token-icon';
 import { decimals, fullDate, num, timeAgo } from '@/lib/utils';
 
 export const revalidate = 30;
@@ -23,14 +24,36 @@ export default async function TokenDetail({ params }: { params: { contract: stri
   return (
     <div className="space-y-6">
       <Card glow>
-        <div className="flex flex-wrap items-center gap-3">
-          <Badge tone={t.type === 'erc20' ? 'success' : t.type === 'erc721' ? 'warn' : 'default'}>{t.type}</Badge>
-          <h1 className="text-lg font-semibold text-white">{t.name || t.symbol || 'Unnamed token'}</h1>
-          {t.symbol && <span className="text-sm text-ink-400">({t.symbol})</span>}
-        </div>
-        <div className="mt-2 flex items-center gap-1 text-sm text-ink-400">
-          <AddrChip value={t.address} short={false} />
-          <CopyButton text={t.address} />
+        <div className="flex flex-wrap items-center gap-4">
+          <TokenIcon address={t.address} symbol={t.symbol} name={t.name} size={48} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                tone={
+                  t.type === 'erc20'
+                    ? 'success'
+                    : t.type === 'erc721'
+                    ? 'warn'
+                    : 'default'
+                }
+              >
+                {t.type}
+              </Badge>
+              <h1 className="text-lg font-semibold text-white">
+                {t.name || t.symbol || 'Unnamed token'}
+              </h1>
+              {t.symbol && <span className="text-sm text-ink-400">({t.symbol})</span>}
+              {t.decimals != null && (
+                <span className="text-[11px] text-ink-500">
+                  · {t.decimals} decimals
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex items-center gap-1 text-sm text-ink-400">
+              <AddrChip value={t.address} short={false} />
+              <CopyButton text={t.address} />
+            </div>
+          </div>
         </div>
       </Card>
 

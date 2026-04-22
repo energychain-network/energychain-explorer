@@ -42,6 +42,14 @@ export type Overview = {
   active_validators: number;
   total_voting_power: string;
   avg_block_interval_s?: number | null;
+  // ux v2
+  total_cosmos_txs?: number;
+  total_evm_txs?: number;
+  total_txs?: number;
+  total_contracts?: number;
+  total_addresses?: number;
+  current_gas_price_wei?: string | null;
+  avg_signers_per_block_100?: number | null;
 };
 
 export type Block = {
@@ -66,7 +74,12 @@ export type EVMTx = {
   hash: string; height: number; time: string;
   from: string; to?: string; value: string;
   status: number; gas_used: number;
+  method_id?: string;
+  method_sig?: string;
+  contract_addr?: string;
 };
+
+export type ChartRange = '1h' | '6h' | '24h' | '7d';
 
 export type Validator = {
   operator_addr: string; cons_addr: string; moniker: string;
@@ -150,9 +163,12 @@ export const api = {
   addressEVMTxs:      (a: string, cursor?: string, limit = 25) => request<any>(`/address/${a}/evm-txs?${cursor?`cursor=${cursor}&`:''}limit=${limit}`, { revalidate: 5 }),
   addressTokenTransfers: (a: string, cursor?: string, limit = 25) => request<any>(`/address/${a}/token-transfers?${cursor?`cursor=${cursor}&`:''}limit=${limit}`, { revalidate: 5 }),
 
-  chartTPS:             () => listReq<any>('/charts/tps', { revalidate: 30 }),
-  chartGasPrice:        () => listReq<any>('/charts/gas-price', { revalidate: 30 }),
+  chartTPS:             (range: ChartRange = '6h') => listReq<any>(`/charts/tps?range=${range}`, { revalidate: 30 }),
+  chartGasPrice:        (range: ChartRange = '6h') => listReq<any>(`/charts/gas-price?range=${range}`, { revalidate: 30 }),
   chartValidatorShare:  () => listReq<any>('/charts/validator-share', { revalidate: 60 }),
+  chartBlocksPerMin:    (range: ChartRange = '6h') => listReq<any>(`/charts/blocks-per-min?range=${range}`, { revalidate: 30 }),
+  chartGasPerBlock:     (range: ChartRange = '6h') => listReq<any>(`/charts/gas-per-block?range=${range}`, { revalidate: 30 }),
+  chartActiveAddresses: (range: ChartRange = '6h') => listReq<any>(`/charts/active-addresses?range=${range}`, { revalidate: 30 }),
 
   searchFuzzy: (q: string) => listReq<any>(`/search/fuzzy?q=${encodeURIComponent(q)}`, { revalidate: 0 }),
 };

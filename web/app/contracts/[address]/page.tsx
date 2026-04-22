@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { api } from '@/lib/api';
 import { Card, AddrChip, Badge, CopyButton, SectionTitle } from '@/components/ui';
+import { ContractInteract } from '@/components/contract-interact';
 import { fullDate } from '@/lib/utils';
 
 export const revalidate = 60;
@@ -31,6 +32,11 @@ export default async function ContractSourcePage({ params }: { params: { address
           <Field k="Verified at" v={fullDate(c.verified_at)} />
         </div>
       </Card>
+
+      <div>
+        <SectionTitle title="Interact" hint="Read on-chain values, send transactions via your wallet, browse events" />
+        <ContractInteract address={c.address} abi={c.abi} />
+      </div>
 
       <div>
         <SectionTitle title="ABI" hint="JSON ABI parsed by the verifier" />
