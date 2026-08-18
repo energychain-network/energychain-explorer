@@ -1,0 +1,2 @@
+# Next.js serves static assets from here. The directory is kept in git
+# because web/Dockerfile copies it into the runtime image unconditionally.
