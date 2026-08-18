@@ -19,6 +19,19 @@ export function shortAddr(a?: string | null, head = 10, tail = 6) {
   return `${a.slice(0, head)}…${a.slice(-tail)}`;
 }
 
+/** Native chain denom (uecy) decimal places — baked at build from NEXT_PUBLIC_NATIVE_DECIMALS. */
+export const NATIVE_DECIMALS = Number(process.env.NEXT_PUBLIC_NATIVE_DECIMALS || '18') || 18;
+export const DISPLAY_DENOM = process.env.NEXT_PUBLIC_DISPLAY_DENOM || 'ECY';
+
+/**
+ * Decimal places of the settlement stablecoins (x/stableusd denoms such as
+ * scnUSD/scnEUR). These back rwatoken redemption prices/pools, offering
+ * subscription capital and mincast treasuries, all stored as base units.
+ * Defaults to 6 (matching the chain's USD/EUR denoms); override per
+ * deployment via NEXT_PUBLIC_SETTLEMENT_DECIMALS.
+ */
+export const SETTLEMENT_DECIMALS = Number(process.env.NEXT_PUBLIC_SETTLEMENT_DECIMALS || '6') || 6;
+
 const fmt = new Intl.NumberFormat('en-US');
 export function num(n?: number | string | bigint | null) {
   if (n === null || n === undefined) return '—';
@@ -46,6 +59,19 @@ export function decimals(amount: string | bigint, decimal = 18, max = 6) {
   } catch {
     return String(amount);
   }
+}
+
+/**
+ * fmtUnits scales a base-unit integer string by `dec` decimals and adds
+ * thousands separators to the whole part — the human-readable form of an
+ * on-chain amount. dec=0 returns a plain grouped integer.
+ */
+export function fmtUnits(amount: string | number | bigint | null | undefined, dec = 0, max = 6) {
+  if (amount === null || amount === undefined || amount === '') return '0';
+  const s = dec > 0 ? decimals(typeof amount === 'number' ? BigInt(Math.trunc(amount)) : (amount as any), dec, max) : String(amount);
+  const dot = s.indexOf('.');
+  if (dot === -1) return num(s);
+  return `${num(s.slice(0, dot))}.${s.slice(dot + 1)}`;
 }
 
 export function gasPercent(used: number, limit: number) {
@@ -90,7 +116,21 @@ export function txFeeECY(gasUsed?: number | string | null, gasPriceWei?: string 
   }
 }
 
-// uecy → ECY (10^6). Used for cosmos-side fees stored in micro-units.
+/** uecy / native base units → human ECY (default 18 decimals). */
 export function uecyToECY(amount: string | bigint, max = 6) {
-  return decimals(amount, 6, max);
+  return decimals(amount, NATIVE_DECIMALS, max);
+}
+
+/** Format native staking / balance amounts (uecy) for display. */
+export function formatECY(amount: string | bigint | null | undefined, max = 4) {
+  if (amount == null || amount === '') return '0';
+  const s = uecyToECY(amount, max);
+  const dot = s.indexOf('.');
+  if (dot === -1) return num(s);
+  return `${num(s.slice(0, dot))}.${s.slice(dot + 1)}`;
+}
+
+/** Virtualized list height — fills large screens without clipping the page footer. */
+export function virtualListHeight(offsetRem = 14) {
+  return `max(420px, calc(100vh - ${offsetRem}rem))`;
 }

@@ -15,14 +15,15 @@ import (
 
 // Channel names — kept in sync with explorer/api/internal/ws/hub.go.
 const (
-	ChBlocks    = "explorer.blocks"
-	ChCosmosTx  = "explorer.cosmos_txs"
-	ChEVMTx     = "explorer.evm_txs"
-	ChEnergy    = "explorer.energy"
-	ChOracle    = "explorer.oracle"
-	ChIdentity  = "explorer.identity"
-	ChAudit     = "explorer.audit"
-	ChAddrTpl   = "explorer.address:" // append <addr-lower>
+	ChBlocks   = "explorer.blocks"
+	ChCosmosTx = "explorer.cosmos_txs"
+	ChEVMTx    = "explorer.evm_txs"
+	ChEnergy   = "explorer.energy"
+	ChOracle   = "explorer.oracle"
+	ChIdentity = "explorer.identity"
+	ChAudit    = "explorer.audit"
+	ChModule   = "explorer.module"   // native-module activity live feed
+	ChAddrTpl  = "explorer.address:" // append <addr-lower>
 )
 
 // Publisher is a thin wrapper around a redis client. nil-safe: a nil Publisher
